@@ -3,6 +3,7 @@
 // Escrita só aqui (service role); prova encadeada, selada (Ed25519) e carimbada (RFC 3161).
 // Deploy: supabase functions deploy sarah-contrat --no-verify-jwt
 // Secrets: SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM.
+// notify-new: e-mail para a Sarah (settings.notify_email, senão settings.email, senão SMTP_USER).
 // Chave Ed25519: gerada aqui na primeira vez e guardada no Supabase Vault
 // (sarah.store_signing_key / sarah.signing_key, só service role).
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -221,8 +222,12 @@ async function create(req: Request, body: Record<string, unknown>) {
   if (!order) throw new HttpError(404, 'Devis introuvable')
   if (order.status !== 'devis') throw new HttpError(409, 'Le contrat se génère uniquement à l’étape devis')
 
-  const { data: previous } = await admin.from('documents').select('id, status, version').eq('order_id', order.id).eq('kind', 'contrat')
-  if (previous?.some((d) => d.status === 'signe')) throw new HttpError(409, 'Ce devis a déjà un contrat signé par le client')
+  const { data: previous } = await admin.from('documents').select('id, status, version, created_at').eq('order_id', order.id).eq('kind', 'contrat')
+  // Contrato assinado só pode ser refeito se o devis foi modificado depois dele
+  const changedAt = order.lines_changed_at ? new Date(order.lines_changed_at).getTime() : 0
+  if (previous?.some((d) => d.status === 'signe' && new Date(d.created_at).getTime() >= changedAt)) {
+    throw new HttpError(409, 'Ce devis a déjà un contrat signé par le client')
+  }
   const version = (previous?.reduce((m, d) => Math.max(m, d.version), 0) ?? 0) + 1
 
   const s = await settings()
@@ -429,6 +434,73 @@ async function clientSign(req: Request, body: Record<string, unknown>) {
   return { signed: true, final_sha256, pdf_url: await signedUrl(final_pdf_path) }
 }
 
+const PANEL_SIZES = ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL']
+const esc = (t: unknown) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+
+/** Aviso para a Sarah: devis novo vindo do site (uma vez por pedido, pela chave do envio) */
+async function notifyNew(body: Record<string, unknown>) {
+  const key = String(body.upload_key ?? '')
+  if (!/^[0-9a-f-]{36}$/.test(key)) throw new HttpError(400, 'Clé invalide')
+  // Marca antes de enviar: duas chamadas ao mesmo tempo não geram dois e-mails
+  const { data: order } = await admin
+    .from('orders')
+    .update({ notified_at: new Date().toISOString() })
+    .eq('upload_key', key)
+    .eq('source', 'site')
+    .is('notified_at', null)
+    .gt('upload_until', new Date().toISOString())
+    .select('id, number, contact_name, contact_phone, contact_email, unit, notes, total_cents, pieces, order_items(product_name, technique, size, quantity)')
+    .maybeSingle()
+  if (!order) return { sent: false }
+  if (!smtpReady()) return { sent: false }
+
+  const s = await settings()
+  const to = [s.notify_email, s.email, Deno.env.get('SMTP_USER')].map((e) => String(e ?? '').trim()).find((e) => EMAIL_RE.test(e))
+  if (!to) return { sent: false }
+
+  // Resumo por modelo e tamanho
+  const groups = new Map<string, Map<string, number>>()
+  for (const i of order.order_items ?? []) {
+    const label = `${i.product_name} (${TECHNIQUES[i.technique] ?? i.technique})`
+    const m = groups.get(label) ?? new Map<string, number>()
+    m.set(i.size, (m.get(i.size) ?? 0) + i.quantity)
+    groups.set(label, m)
+  }
+  const sizeRank = (z: string) => (PANEL_SIZES.indexOf(z) + 100) % 100
+  const summary = [...groups.entries()].map(([label, m]) => {
+    const sizes = [...m.entries()].sort((a, b) => sizeRank(a[0]) - sizeRank(b[0]) || a[0].localeCompare(b[0]))
+    return `${label} : ${sizes.map(([z, q]) => `${z} ×${q}`).join(', ')}`
+  })
+  const visuels = Math.max(0, Math.min(20, Number(body.visuels) || 0))
+  const euro = (c: number) => `${(c / 100).toFixed(2).replace('.', ',')} €`
+  const link = `${SITE}/painel/devis?n=${order.number}`
+  const who = order.unit ? `${order.unit} (${order.contact_name})` : order.contact_name
+  const lines = [
+    `Client : ${order.contact_name}${order.unit ? `, ${order.unit}` : ''}`,
+    `Téléphone : ${order.contact_phone}`,
+    ...(order.contact_email ? [`E-mail : ${order.contact_email}`] : []),
+    `${order.pieces} pièce(s), total estimé ${euro(order.total_cents)} TTC`,
+    ...(visuels ? [`${visuels} visuel(s) joint(s)`] : []),
+  ]
+
+  await sendMail(
+    to,
+    `Nouveau devis n° ${order.number} : ${who}, ${order.pieces} pièce(s)`,
+    `Nouvelle demande reçue sur le site.\n\n${lines.join('\n')}\n\n${summary.join('\n')}\n` +
+      (order.notes ? `\nRemarque du client : ${order.notes}\n` : '') +
+      `\nOuvrir le devis : ${link}\n`,
+    `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;padding:24px;background:#f7f0e4;color:#2a211a">` +
+      `<p style="margin:0 0 6px;font-size:13px;color:#6b5d50">Nouvelle demande reçue sur le site</p>` +
+      `<p style="margin:0 0 16px;font-size:22px;font-weight:bold">Devis n° ${order.number}</p>` +
+      lines.map((l) => `<p style="margin:0 0 4px;font-size:14px">${esc(l)}</p>`).join('') +
+      `<p style="margin:16px 0 4px;font-size:13px;font-weight:bold">Production</p>` +
+      summary.map((l) => `<p style="margin:0 0 4px;font-size:14px">${esc(l)}</p>`).join('') +
+      (order.notes ? `<p style="margin:16px 0 0;font-size:14px"><strong>Remarque du client :</strong> ${esc(order.notes)}</p>` : '') +
+      `<p style="margin:24px 0 0"><a href="${link}" style="display:inline-block;padding:12px 22px;border-radius:999px;background:#bf4f17;color:#fff;text-decoration:none;font-weight:bold">Ouvrir le devis</a></p></div>`,
+  )
+  return { sent: true }
+}
+
 async function verify(body: Record<string, unknown>) {
   const hash = String(body.sha256 ?? '').toLowerCase()
   if (!/^[0-9a-f]{64}$/.test(hash)) throw new HttpError(400, 'Empreinte invalide')
@@ -504,6 +576,8 @@ Deno.serve(async (req) => {
         return json(await clientSign(req, body))
       case 'verify':
         return json(await verify(body))
+      case 'notify-new':
+        return json(await notifyNew(body))
       case 'public-key':
         return json(await publicKey())
       default:

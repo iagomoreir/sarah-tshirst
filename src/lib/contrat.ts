@@ -1,6 +1,7 @@
 // Contrato assinado: chamadas à Edge Function sarah-contrat e tipos compartilhados
 // entre o painel, a página do cliente (/signer) e a verificação (/verifier).
 import { FN_CONTRAT, supabase } from './supabase'
+import type { Order } from './types'
 
 export type ContratDoc = {
   id: string
@@ -91,6 +92,11 @@ export async function callContrat<T>(body: Record<string, unknown>): Promise<T> 
     throw new Error(message ?? 'Connexion impossible. Réessayez dans un instant.')
   }
   return data as T
+}
+
+/** Contrato assinado antes de o devis ser modificado: precisa de um novo */
+export function contractObsolete(order: Pick<Order, 'lines_changed_at'> | undefined, docCreatedAt: string) {
+  return !!order?.lines_changed_at && new Date(docCreatedAt) < new Date(order.lines_changed_at)
 }
 
 export async function sha256OfFile(file: File): Promise<string> {

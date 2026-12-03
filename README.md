@@ -16,6 +16,11 @@ e painel para organizar os pedidos. React 19 + Vite + Supabase + `motion`.
 - Contrat: no devis, « Générer et signer le contrat » gera o PDF (assinado pela Sarah) e um link
   `/signer/<token>` para o cliente, que assina desenhando e confirmando um código enviado por
   e-mail. A assinatura marca « Prix validé ». Qualquer pessoa confere um PDF em `/verifier`.
+- Aviso por e-mail para a Sarah a cada devis novo do site (resumo por modelo e tamanho, botão que
+  abre o devis). E-mail em `sarah.settings.notify_email`.
+- « Modifier les lignes » no detalhe do devis ou da commande (cliente mudou cor, nome, quantidade...):
+  preço recalculado pelo banco, nova révision, « Prix validé » volta a zero e o cliente assina o novo
+  contrato; uma commande ainda não entregue volta a devis e vira commande de novo com as 4 étapes.
 - Visuels: no bon de commande o cliente anexa as artes (até 20, 50 Mo cada), com guia de qualidade
   e nota na hora (vectoriel / excelente / correta / pequena demais pela resolução no tamanho de
   impressão). O navegador gera uma miniatura leve que fica para sempre; o original vai para o bucket

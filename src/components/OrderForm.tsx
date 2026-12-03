@@ -4,6 +4,7 @@ import { PaperPlaneTilt } from '@phosphor-icons/react'
 import { supabase } from '../lib/supabase'
 import { emptyLine, lineErrors, productionSummary, sheetToSummaryInput, toPayload, type Catalog, type SheetLine } from '../lib/orderSheet'
 import { sendClientVisuel, type PickedVisuel } from '../lib/visuels'
+import { callContrat } from '../lib/contrat'
 import { OrderSheet } from './OrderSheet'
 import { VisuelsGuide, VisuelsPicker } from './VisuelsPicker'
 import { PillButton } from './motion'
@@ -89,6 +90,9 @@ export function OrderForm({ catalog, mode, onDone }: { catalog: Catalog; mode: '
       setError(rpcError?.message?.startsWith('Ligne') ? rpcError.message : 'La commande n’a pas pu être enregistrée. Réessayez dans un instant.')
       return
     }
+
+    // Aviso por e-mail para a Sarah (só pedidos do site; falha não atrapalha o cliente)
+    if (mode === 'site') callContrat({ action: 'notify-new', upload_key: uploadKey, visuels: visuels.length }).catch(() => undefined)
 
     // Pedido gravado: agora os arquivos, um por vez (falha de um não perde o pedido)
     let visuelsSent = 0

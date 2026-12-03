@@ -35,6 +35,7 @@ export type ChosenOption = { code: string; name: string; detail: string; price_c
 
 export type OrderItem = {
   id: string
+  product_id: string | null
   position: number
   grade: string
   person_name: string
@@ -72,6 +73,9 @@ export type Order = {
   acompte_ok_by: string | null
   converted_at: string | null
   upload_key: string | null
+  revision: number
+  lines_changed_at: string | null
+  lines_changed_by: string | null
   order_items: OrderItem[]
   order_files?: { count: number }[]
 }

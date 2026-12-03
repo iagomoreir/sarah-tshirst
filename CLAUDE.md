@@ -19,6 +19,13 @@ Checks: `npm run lint`, `npm run build`.
   verificação pública em `/verifier`. Dados da empresa em `sarah.settings`.
   « Prix validé » só pela assinatura (gatilho bloqueia marcar à mão); as 4 étapes continuam
   necessárias para virar commande. Ao gerar, o link vai por e-mail ao cliente (se houver e-mail).
+- Aviso de devis novo: ação `notify-new` da `sarah-contrat` (chamada pelo bon de commande com a
+  `upload_key`, uma vez por pedido via `orders.notified_at`); destinatário `settings.notify_email`,
+  senão `settings.email`, senão `SMTP_USER`. Link `/painel/devis?n=<número>` abre o devis.
+- Modificar linhas: `sarah.update_order_lines` (equipe; preço por `sarah.write_order_items`, o mesmo
+  do `create_order`): `revision` +1, « Prix validé » desmarcado, commande não entregue volta a devis,
+  contrato não assinado vira `remplace`; contrato assinado antes de `lines_changed_at` é obsoleto e
+  a função deixa gerar a versão seguinte.
 - Visuels (`src/lib/visuels.ts`, tabela `sarah.order_files`, bucket privado `sarah-visuels`): o cliente
   anexa no bon de commande; `create_order` grava `upload_key` (aberto 2 h) e o Storage só aceita
   `devis/<upload_key>/...` nesse prazo; `sarah.add_visuel` registra. Miniatura webp feita no navegador

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
-import { Link } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, CheckCircle, Circle, DownloadSimple, Paperclip, Plus, Printer, Trash, WhatsappLogo, X } from '@phosphor-icons/react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, ArrowRight, CheckCircle, Circle, DownloadSimple, Paperclip, PencilSimple, Plus, Printer, Trash, WhatsappLogo, X } from '@phosphor-icons/react'
 import { DB_SCHEMA, supabase } from '../../lib/supabase'
 import { formatDate, formatMoney } from '../../lib/format'
 import { DEVIS_STEPS, devisProgress, STATUS_FLOW, STATUS_LABELS, type DevisStep, type Order, type OrderStatus } from '../../lib/types'
@@ -12,6 +12,8 @@ import { ease } from '../../components/ease'
 import { useAuth } from '../../auth/auth'
 import { ContratSection } from './ContratSection'
 import { VisuelsSection } from './VisuelsSection'
+import { OrderEditor } from './OrderEditor'
+import { contractObsolete } from '../../lib/contrat'
 import { deleteOrderVisuels } from '../../lib/visuels'
 
 type Mode = 'commandes' | 'devis'
@@ -27,6 +29,9 @@ export function OrdersPage({ mode }: { mode: Mode }) {
   const [showCancelled, setShowCancelled] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
   const [contracts, setContracts] = useState<Record<string, ContractState>>({})
+  const [editing, setEditing] = useState<Order | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [params, setParams] = useSearchParams()
 
   const load = useCallback(async () => {
     const base = supabase.from('orders').select('*, order_items(*), order_files(count)')
@@ -37,13 +42,20 @@ export function OrdersPage({ mode }: { mode: Mode }) {
     if (error) setError(isDevis ? 'Impossible de charger les devis.' : 'Impossible de charger les commandes.')
     else setOrders((data as Order[]) ?? [])
     if (isDevis && data?.length) {
-      // Estado do contrato de cada devis (versões substituídas não contam)
+      // Estado do contrato de cada devis: a versão mais recente que vale; assinada antes de
+      // uma modificação do devis não vale mais (contrato a refazer)
       const { data: docs } = await supabase
         .from('documents')
-        .select('order_id, status')
+        .select('order_id, status, version, created_at')
         .in('order_id', data.map((o) => o.id))
         .neq('status', 'remplace')
-      setContracts(Object.fromEntries((docs ?? []).map((d) => [d.order_id, d.status as ContractState])))
+        .order('version')
+      const states: Record<string, ContractState> = {}
+      for (const d of docs ?? []) {
+        const o = (data as Order[]).find((x) => x.id === d.order_id)
+        states[d.order_id] = contractObsolete(o, d.created_at) ? 'none' : (d.status as ContractState)
+      }
+      setContracts(states)
     }
     setLoading(false)
   }, [isDevis])
@@ -87,6 +99,15 @@ export function OrdersPage({ mode }: { mode: Mode }) {
     if (next) update(order, { status: next })
   }
 
+  // Link do e-mail de aviso: /painel/devis?n=1042 abre o devis direto
+  const wanted = Number(params.get('n')) || null
+  useEffect(() => {
+    if (!wanted || loading) return
+    const found = orders.find((o) => o.number === wanted)
+    if (found) setOpenId(found.id)
+    setParams({}, { replace: true })
+  }, [wanted, loading, orders, setParams])
+
   const columns: OrderStatus[] = showCancelled ? [...STATUS_FLOW, 'cancelado'] : STATUS_FLOW
   const openOrder = orders.find((o) => o.id === openId) ?? null
 
@@ -106,6 +127,12 @@ export function OrdersPage({ mode }: { mode: Mode }) {
         )}
       </header>
       {error && <p className="notice error">{error}</p>}
+      {notice && (
+        <p className="notice" role="status">
+          {notice}{' '}
+          {!isDevis && <Link to="/painel/devis">Voir les devis</Link>}
+        </p>
+      )}
 
       {isDevis ? (
         <DevisList orders={orders} loading={loading} onOpen={setOpenId} contracts={contracts} />
@@ -184,6 +211,22 @@ export function OrdersPage({ mode }: { mode: Mode }) {
             onUpdate={(patch) => update(openOrder, patch)}
             onReload={load}
             onDelete={() => remove(openOrder)}
+            onEdit={() => setEditing(openOrder)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {editing && (
+          <OrderEditor
+            key={`edit-${editing.id}`}
+            order={editing}
+            onClose={() => setEditing(null)}
+            onSaved={(message) => {
+              setEditing(null)
+              setNotice(message)
+              if (editing.status !== 'devis') setOpenId(null)
+              load()
+            }}
           />
         )}
       </AnimatePresence>
@@ -266,6 +309,7 @@ function OrderDetail({
   onUpdate,
   onReload,
   onDelete,
+  onEdit,
 }: {
   order: Order
   canDelete: boolean
@@ -273,6 +317,7 @@ function OrderDetail({
   onUpdate: (patch: OrderPatch) => void
   onReload: () => void
   onDelete: () => void
+  onEdit: () => void
 }) {
   const isDevis = order.status === 'devis'
   const [note, setNote] = useState(order.internal_note)
@@ -326,7 +371,19 @@ function OrderDetail({
             </p>
             <p className="muted small">
               {formatDate(order.created_at)} · {order.source === 'painel' ? 'saisie dans le panneau' : 'via le site'}
+              {order.lines_changed_at && (
+                <>
+                  <br />
+                  Modifié le {formatDate(order.lines_changed_at)}
+                  {order.lines_changed_by ? ` par ${order.lines_changed_by}` : ''} (révision {order.revision})
+                </>
+              )}
             </p>
+            {order.status !== 'entregue' && order.status !== 'cancelado' && (
+              <button className="chip-button no-print" onClick={onEdit}>
+                <PencilSimple size={16} /> Modifier les lignes
+              </button>
+            )}
           </div>
 
           {isDevis && (

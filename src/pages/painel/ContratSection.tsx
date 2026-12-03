@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowsClockwise, Copy, DownloadSimple, FileText, SealCheck, WhatsappLogo } from '@phosphor-icons/react'
 import { DOCS_BUCKET, supabase } from '../../lib/supabase'
-import { callContrat, type ContratDoc } from '../../lib/contrat'
+import { callContrat, contractObsolete, type ContratDoc } from '../../lib/contrat'
 import { formatDate } from '../../lib/format'
 import { whatsappLink } from '../../lib/whatsapp'
 import type { Order } from '../../lib/types'
@@ -32,6 +32,8 @@ export function ContratSection({ order, onChanged }: { order: Order; onChanged: 
   }, [load])
 
   const current = docs.find((d) => d.status !== 'remplace') ?? null
+  // Assinado, mas o devis foi modificado depois: o cliente assina uma nova versão
+  const obsolete = !!current && current.status === 'signe' && contractObsolete(order, current.created_at)
 
   type LinkResult = { link: string; emailed: string | null; email_error: string | null }
 
@@ -84,13 +86,14 @@ export function ContratSection({ order, onChanged }: { order: Order; onChanged: 
       )}
 
       {current && (
-        <div className={current.status === 'signe' ? 'contrat-card done' : 'contrat-card'}>
+        <div className={current.status === 'signe' && !obsolete ? 'contrat-card done' : 'contrat-card'}>
           <SealCheck size={24} weight={current.status === 'signe' ? 'fill' : 'light'} />
           <div>
             <p>
               <strong>Version {current.version}</strong>{' '}
               {current.status === 'signe' ? 'signée par le client' : 'en attente de la signature du client'}
             </p>
+            {obsolete && <p className="small field-error">Le devis a été modifié depuis : générez le nouveau contrat pour que le client le signe.</p>}
             <p className="muted small">
               Signé par {current.created_by} le {formatDate(current.created_at)}
               {current.signed_at && `, par le client le ${formatDate(current.signed_at)}`}
@@ -100,10 +103,10 @@ export function ContratSection({ order, onChanged }: { order: Order; onChanged: 
       )}
 
       <div className="contrat-actions">
-        {(!current || current.status === 'attente_client') && (
+        {(!current || current.status === 'attente_client' || obsolete) && (
           <button className="chip-button accent" onClick={generate} disabled={busy}>
             <FileText size={16} weight="bold" />
-            {busy ? 'Génération...' : current ? 'Régénérer le contrat' : 'Générer et signer le contrat'}
+            {busy ? 'Génération...' : obsolete ? 'Générer le nouveau contrat' : current ? 'Régénérer le contrat' : 'Générer et signer le contrat'}
           </button>
         )}
         {current?.status === 'attente_client' && (
