@@ -34,6 +34,9 @@ export function ContratSection({ order, onChanged }: { order: Order; onChanged: 
   const current = docs.find((d) => d.status !== 'remplace') ?? null
   // Assinado, mas o devis foi modificado depois: o cliente assina uma nova versão
   const obsolete = !!current && current.status === 'signe' && contractObsolete(order, current.created_at)
+  // Na commande o contrato só é consultado e baixado; gerar e reenviar é coisa do devis
+  const readOnly = order.status !== 'devis'
+  const olderSigned = docs.filter((d) => d.status === 'signe' && d.id !== current?.id)
 
   type LinkResult = { link: string; emailed: string | null; email_error: string | null }
 
@@ -78,7 +81,9 @@ export function ContratSection({ order, onChanged }: { order: Order; onChanged: 
     <section className="contrat no-print" aria-label="Contrat">
       <h3 className="subhead">Contrat</h3>
 
-      {!current && (
+      {!current && readOnly && <p className="muted small">Aucun contrat n’a été signé pour cette commande.</p>}
+
+      {!current && !readOnly && (
         <p className="muted small">
           Le contrat reprend les lignes et le prix de ce devis. Sarah le signe en le générant, le client le reçoit par e-mail et le signe en ligne :
           l’étape « Prix validé » se coche alors toute seule.
@@ -93,7 +98,7 @@ export function ContratSection({ order, onChanged }: { order: Order; onChanged: 
               <strong>Version {current.version}</strong>{' '}
               {current.status === 'signe' ? 'signée par le client' : 'en attente de la signature du client'}
             </p>
-            {obsolete && <p className="small field-error">Le devis a été modifié depuis : générez le nouveau contrat pour que le client le signe.</p>}
+            {obsolete && !readOnly && <p className="small field-error">Le devis a été modifié depuis : générez le nouveau contrat pour que le client le signe.</p>}
             <p className="muted small">
               Signé par {current.created_by} le {formatDate(current.created_at)}
               {current.signed_at && `, par le client le ${formatDate(current.signed_at)}`}
@@ -103,13 +108,13 @@ export function ContratSection({ order, onChanged }: { order: Order; onChanged: 
       )}
 
       <div className="contrat-actions">
-        {(!current || current.status === 'attente_client' || obsolete) && (
+        {!readOnly && (!current || current.status === 'attente_client' || obsolete) && (
           <button className="chip-button accent" onClick={generate} disabled={busy}>
             <FileText size={16} weight="bold" />
             {busy ? 'Génération...' : obsolete ? 'Générer le nouveau contrat' : current ? 'Régénérer le contrat' : 'Générer et signer le contrat'}
           </button>
         )}
-        {current?.status === 'attente_client' && (
+        {!readOnly && current?.status === 'attente_client' && (
           <button className="chip-button" onClick={() => renew(current)} disabled={busy}>
             <ArrowsClockwise size={16} /> Nouveau lien client
           </button>
@@ -120,6 +125,19 @@ export function ContratSection({ order, onChanged }: { order: Order; onChanged: 
           </button>
         )}
       </div>
+
+      {olderSigned.length > 0 && (
+        <div className="contrat-older">
+          <p className="muted small">Versions précédentes signées (avant modification du devis) :</p>
+          <div className="contrat-actions">
+            {olderSigned.map((d) => (
+              <button key={d.id} className="chip-button" onClick={() => download(d.final_pdf_path ?? d.pdf_path)}>
+                <DownloadSimple size={16} /> Version {d.version}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <AnimatePresence>
         {link && (
@@ -145,7 +163,7 @@ export function ContratSection({ order, onChanged }: { order: Order; onChanged: 
         )}
       </AnimatePresence>
 
-      {current && current.status === 'attente_client' && docs.length > 0 && (
+      {!readOnly && current && current.status === 'attente_client' && docs.length > 0 && (
         <p className="muted small">Si les lignes du devis changent, régénérez le contrat : l’ancien lien ne fonctionnera plus.</p>
       )}
       {error && <p className="field-error" role="alert">{error}</p>}

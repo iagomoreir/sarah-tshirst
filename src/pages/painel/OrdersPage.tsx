@@ -426,7 +426,7 @@ function OrderDetail({
             </section>
           )}
 
-          {isDevis && <ContratSection order={order} onChanged={onReload} />}
+          <ContratSection order={order} onChanged={onReload} />
 
           <VisuelsSection order={order} />
 

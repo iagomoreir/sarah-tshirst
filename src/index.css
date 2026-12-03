@@ -3440,3 +3440,12 @@ a.chip-button {
 .detail-meta .chip-button {
   margin-top: 8px;
 }
+
+.contrat-older {
+  display: grid;
+  gap: 6px;
+}
+
+.contrat-older p {
+  margin: 0;
+}
