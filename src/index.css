@@ -3417,3 +3417,26 @@ a.chip-button {
     width: 100%;
   }
 }
+
+/* Modificar o devis: barra de ações no fim da gaveta */
+.editor {
+  gap: 16px;
+}
+
+.editor-bar {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: calc(var(--r-card) - 6px);
+  background: var(--surface-2);
+}
+
+.editor-bar p {
+  margin: 0;
+}
+
+.detail-meta .chip-button {
+  margin-top: 8px;
+}
